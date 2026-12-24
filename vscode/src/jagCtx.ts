@@ -32,9 +32,11 @@ export class JagContext {
     await this.terminate(id);
     const options: ProcessExecutionOptions = { "env": env };
     // The default is the folder of the workspace. Without one, the task isn't started.
-    if (!Workspace.workspaceFolders) options.cwd = homedir();
+    // Note that a workspace may have an empty list of folders.
+    const hasFolder = !!Workspace.workspaceFolders?.length;
+    if (!hasFolder) options.cwd = homedir();
     const execution = new ProcessExecution(this.jagExec, args, options);
-    const scope = Workspace.workspaceFolders ? TaskScope.Workspace : TaskScope.Global;
+    const scope = hasFolder ? TaskScope.Workspace : TaskScope.Global;
     const task = new Task({ "type": TASK_TYPE, "id": id }, scope, name, "jag", execution, []);
     task.presentationOptions = {
       "reveal": TaskRevealKind.Always,
