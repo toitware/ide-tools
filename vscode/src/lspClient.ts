@@ -6,12 +6,18 @@ import * as fs from "fs";
 import { platform } from "os";
 import * as p from "path";
 import { ExtensionContext, OutputChannel, RelativePattern, TextDocument, Uri, window as Window, workspace as Workspace, WorkspaceFolder } from "vscode";
-import { DocumentFilter, LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient";
+import { DocumentFilter, LanguageClient, LanguageClientOptions, ServerOptions, State } from "vscode-languageclient";
+
+interface ToitClient {
+  languageClient: LanguageClient;
+  // Resolves when the client has stopped, for whatever reason.
+  stopped: Promise<void>;
+}
 
 /** A language client and the open documents it is responsible for. */
 interface ClientEntry {
-  // Not set, if the client couldn't be started.
-  client?: LanguageClient;
+  // Not set, if the client couldn't be started, or if its server is gone for good.
+  client?: ToitClient;
   // The URIs of the open documents.
   documents: Set<string>;
 }
@@ -58,7 +64,7 @@ function getOuterMostWorkspaceFolder(folder: WorkspaceFolder): WorkspaceFolder {
 
 function startToitLsp(lspCommand: Array<string>,
     outputChannel: OutputChannel,
-    config: ClientConfiguration) : LanguageClient {
+    config: ClientConfiguration) : ToitClient {
   const workingDir = config.workingDir;
   const workspaceFolder = config.workspaceFolder;
   const scheme = config.scheme;
@@ -117,19 +123,31 @@ function startToitLsp(lspCommand: Array<string>,
   }
 
   const result = new LanguageClient("toitLanguageServer", "Language Server", serverOptions, clientOptions);
+  const stopped = new Promise<void>(resolve => {
+    let state = State.Starting;
+    result.onDidChangeState(event => {
+      state = event.newState;
+      if (state !== State.Stopped) return;
+      // A client that restarts a crashed server leaves this state immediately.
+      setImmediate(() => {
+        if (state === State.Stopped) resolve();
+      });
+    });
+  });
   result.start();
-  return result;
+  return { "languageClient": result, "stopped": stopped };
 }
 
-async function stopToitLsp(client: LanguageClient): Promise<void> {
-  try {
-    // A server can only be shut down after it has been initialized.
-    await client.onReady();
-  } catch (e) {
-    // The server didn't start. There is nothing to stop.
-    return;
-  }
-  await client.stop();
+async function stopToitLsp(client: ToitClient): Promise<void> {
+  let isRunning = false;
+  // A server can only be shut down after it has been initialized. If it ends before
+  // that, then 'onReady' might never complete.
+  const ready = client.languageClient.onReady().then(() => {
+    isRunning = true;
+  }, () => undefined);
+  await Promise.race([ ready, client.stopped ]);
+  // If the server didn't start, then there is nothing to stop.
+  if (isRunning) await client.languageClient.stop();
 }
 
 interface ClientConfiguration {
@@ -201,13 +219,21 @@ export function activateLsp(context: ExtensionContext, lspCommand: Array<string>
     const timer = setTimeout(() => {
       Window.showWarningMessage("The Toit language server is not responding yet. Consult the documentation.");
     }, SLOW_START_MS);
-    client.onReady().then(() => {
+    // Whether the user knows about the state of the server.
+    let isReported = false;
+    const onReady = () => {
       clearTimeout(timer);
-    }, () => {
+      isReported = true;
+    };
+    // The language client reports a rejection to the user.
+    client.languageClient.onReady().then(onReady, onReady);
+    client.stopped.then(() => {
       clearTimeout(timer);
-      // The language client already reported the error to the user.
-      // Try again when the next document is opened.
+      // Without a client, the next document that is opened tries again.
       if (entry.client === client) entry.client = undefined;
+      if (!isReported) {
+        Window.showErrorMessage("The Toit language server ended unexpectedly. Consult the documentation.");
+      }
     });
   }
 
