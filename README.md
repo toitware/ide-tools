@@ -15,18 +15,11 @@ If you are using [Jaguar](https://github.com/toitlang/jaguar), you can invoke
 the language server by calling `jag toit lsp`. Make sure to have called
 `jag setup` before.
 
-If you are using the [SDK](https://github.com/toitlang/toit) directly, you can
-use the following command to start the language server:
+If you are using the [SDK](https://github.com/toitlang/toit) directly, use the
+following command to start the language server:
 
 ```
-# PATH-TO-TOIT.COMPILE is the path to the toit.compile binary.
-toit.lsp --toitc PATH-TO-TOIT.COMPILE
-```
-
-Typically this will be something like:
-
-```
-toit.lsp --toitc /usr/bin/toit.compile
+toit tool lsp
 ```
 
 ## Development
