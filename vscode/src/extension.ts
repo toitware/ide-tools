@@ -2,14 +2,17 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
-import { commands as Commands, env, ExtensionContext, Uri, window as Window, workspace as Workspace } from "vscode";
+import { commands as Commands, env, ExtensionContext, ProgressLocation, Uri, window as Window, workspace as Workspace } from "vscode";
 import { createJagFlashCommand, createJagMonitorCommand, createJagRunCommand, createJagScanCommand, createJagWatchCommand } from "./jagCmds";
 import { JagContext } from "./jagCtx";
 import { activateLsp, deactivateLsp } from "./lspClient";
 import { TOIT_LSP_ARGS } from "./utils";
 
 import cp = require("child_process");
+import util = require("util");
 import wh = require("which");
+
+const execFile = util.promisify(cp.execFile);
 
 interface RunResult {
   executableExists : boolean;
@@ -60,7 +63,16 @@ async function missingJagSetupPrompt(jagExec: string) : Promise<boolean> {
   const setupJagAction = "Setup Jaguar";
   const action = await Window.showErrorMessage(`The Jaguar installation is incomplete.`, setupJagAction);
   if (action === setupJagAction) {
-    cp.execFileSync(jagExec, ["setup"]);
+    const options = {
+      "location": ProgressLocation.Notification,
+      "title": "Setting up Jaguar"
+    };
+    try {
+      // The setup downloads the SDK, which can take minutes.
+      await Window.withProgress(options, () => execFile(jagExec, ["setup"]));
+    } catch (e) {
+      Window.showErrorMessage(`Setting up Jaguar failed: ${e}`);
+    }
   }
   if (isJagSetup(jagExec)) {
     Window.showInformationMessage(`Jaguar setup completed.`);
@@ -81,6 +93,9 @@ async function missingLspPrompt() {
     env.openExternal(Uri.parse("https://github.com/toitlang/jaguar"));
   }
 }
+
+// The prompts for bad executables and settings must not be awaited during the
+// activation: they stay pending until the user closes the message.
 
 async function badExePrompt(name: string, path: string|null, exists: boolean, setting: string|null, error: unknown) {
   let message = "";
@@ -117,7 +132,7 @@ interface Executables {
   jag: string | null;
 }
 
-async function findExecutable(tool : string, configPath : string|null, envPath : string, setting : string|null, checkArgs : Array<string>, reportExecutionError : boolean) : Promise<string|null> {
+async function findExecutable(tool : string, configPath : string|null, envPath : string, setting : string|null, checkArgs : Array<string>, reportError : boolean) : Promise<string|null> {
   let exec: string|null = configPath;
   let check: RunResult|null = null;
   if (exec === null) {
@@ -131,14 +146,15 @@ async function findExecutable(tool : string, configPath : string|null, envPath :
   }
   if (exec === null) return null;
   if (!check.executableExists) {
+    if (!reportError) return null;
     // Can only happen if the user specified a path in the settings.
-    await badExePrompt(tool, exec, false, setting, null);
+    badExePrompt(tool, exec, false, setting, null);
     return null;
   }
   const error = check.error;
   if (error !== null) {
-    if (!reportExecutionError) return null;
-    await badExePrompt(tool, exec, true, configPath ? setting : null, error);
+    if (!reportError) return null;
+    badExePrompt(tool, exec, true, configPath ? setting : null, error);
     return null;
   }
   return exec;
@@ -155,7 +171,7 @@ async function findExecutables(): Promise<Executables> {
 
   if (configCli !== null) {
     if (typeof configCli !== "string") {
-      await badSetting("toit.path");
+      badSetting("toit.path");
       return {
         "cli": null,
         "lspCommand": null,
@@ -166,7 +182,7 @@ async function findExecutables(): Promise<Executables> {
   if (configLspCommand !== null) {
     if (!(configLspCommand instanceof Array) ||
         configLspCommand.some((entry) => typeof entry !== "string")) {
-      await badSetting("toitLanguageServer.command");
+      badSetting("toitLanguageServer.command");
       return {
         "cli": null,
         "lspCommand": null,
@@ -176,7 +192,7 @@ async function findExecutables(): Promise<Executables> {
   }
   if (configJag !== null) {
     if (typeof configJag !== "string") {
-      await badSetting("toit.jag");
+      badSetting("jag.path");
       return {
         "cli": null,
         "lspCommand": null,
