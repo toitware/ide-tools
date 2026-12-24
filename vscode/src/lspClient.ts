@@ -5,13 +5,27 @@
 import * as fs from "fs";
 import { platform } from "os";
 import * as p from "path";
-import { ExtensionContext, OutputChannel, TextDocument, Uri, window as Window, workspace as Workspace, WorkspaceFolder } from "vscode";
-import { DocumentSelector, LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient";
+import { ExtensionContext, OutputChannel, RelativePattern, TextDocument, Uri, window as Window, workspace as Workspace, WorkspaceFolder } from "vscode";
+import { DocumentFilter, LanguageClient, LanguageClientOptions, ServerOptions, State } from "vscode-languageclient";
 
-// Untitled documents, or documents outside all workspaces go to a default client.
-let nonFileClient: LanguageClient;
-const clients: Map<string, Promise<LanguageClient>> = new Map();
-const clientCounts: Map<string, number> = new Map();
+interface ToitClient {
+  languageClient: LanguageClient;
+  // Resolves when the client has stopped, for whatever reason.
+  stopped: Promise<void>;
+}
+
+/** A language client and the open documents it is responsible for. */
+interface ClientEntry {
+  // Not set, if the client couldn't be started, or if its server is gone for good.
+  client?: ToitClient;
+  // The URIs of the open documents.
+  documents: Set<string>;
+}
+
+// The time after which the user is told that the language server doesn't respond.
+const SLOW_START_MS = 10000;
+
+const clients: Map<string, ClientEntry> = new Map();
 let _workspaceFolders: Set<string>|undefined;
 
 function workspaceFolders(): Set<string> {
@@ -31,8 +45,6 @@ function workspaceFolders(): Set<string> {
   return _workspaceFolders as Set<string>;
 }
 
-Workspace.onDidChangeWorkspaceFolders(() => _workspaceFolders = undefined);
-
 function getOuterMostWorkspaceFolder(folder: WorkspaceFolder): WorkspaceFolder {
   let str = folder.uri.toString();
   if (str.charAt(str.length - 1) !== "/") {
@@ -50,12 +62,9 @@ function getOuterMostWorkspaceFolder(folder: WorkspaceFolder): WorkspaceFolder {
   return folder;
 }
 
-
-
-async function startToitLsp(_: ExtensionContext,
-    lspCommand: Array<string>,
+function startToitLsp(lspCommand: Array<string>,
     outputChannel: OutputChannel,
-    config: ClientConfiguration) : Promise<LanguageClient> {
+    config: ClientConfiguration) : ToitClient {
   const workingDir = config.workingDir;
   const workspaceFolder = config.workspaceFolder;
   const scheme = config.scheme;
@@ -96,52 +105,67 @@ async function startToitLsp(_: ExtensionContext,
   }
 
   // Options of the language client
-  const documentSelector: DocumentSelector = [{
+  const documentFilter: DocumentFilter = {
     "language": "toit",
     "scheme": scheme,
-    "pattern": pattern
-  }];
+    // The type of the language client only knows strings, but it just hands the
+    // filter to VS Code. A string would need escapes for paths with '[' or '{'.
+    "pattern": pattern as unknown as string
+  };
 
   const clientOptions: LanguageClientOptions = {
     "diagnosticCollectionName": "toit-lsp-server",
     "outputChannel": outputChannel,
-    "documentSelector": documentSelector
+    "documentSelector": [documentFilter]
   };
   if (workspaceFolder) {
     clientOptions.workspaceFolder = workspaceFolder;
   }
 
   const result = new LanguageClient("toitLanguageServer", "Language Server", serverOptions, clientOptions);
-  result.start();
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      // If the start failed, then VSCode already reported an error message.
-      // We could add an additional one to point the user to the trouble-shooting guide.
-      reject("The Language Server is not responding. Consult the documentation.");
-    }, 3000);
-
-    result.onReady().then(() => {
-      // At this point the language server responded to requests (`initialize`), and
-      //  is thus running.
-      resolve(result);
-    }, reject);
+  const stopped = new Promise<void>(resolve => {
+    let state = State.Starting;
+    result.onDidChangeState(event => {
+      state = event.newState;
+      if (state !== State.Stopped) return;
+      // A client that restarts a crashed server leaves this state immediately.
+      setImmediate(() => {
+        if (state === State.Stopped) resolve();
+      });
+    });
   });
+  result.start();
+  return { "languageClient": result, "stopped": stopped };
+}
+
+async function stopToitLsp(client: ToitClient): Promise<void> {
+  let isRunning = false;
+  // A server can only be shut down after it has been initialized. If it ends before
+  // that, then 'onReady' might never complete.
+  const ready = client.languageClient.onReady().then(() => {
+    isRunning = true;
+  }, () => undefined);
+  await Promise.race([ ready, client.stopped ]);
+  // If the server didn't start, then there is nothing to stop.
+  if (isRunning) await client.languageClient.stop();
 }
 
 interface ClientConfiguration {
+  // Documents with the same key are handled by the same client.
+  key: string
   workingDir?: string
   workspaceFolder?: WorkspaceFolder
   scheme: string
-  pattern?: string
+  pattern?: RelativePattern
 }
 
 export function activateLsp(context: ExtensionContext, lspCommand: Array<string>): void {
   const outputChannel: OutputChannel = Window.createOutputChannel("Toit LSP Server");
 
-  function computeClientConfiguration(document: TextDocument): ClientConfiguration {
-    const uri = document.uri;
+  function computeClientConfiguration(uri: Uri): ClientConfiguration {
     if (uri.scheme !== "file") {
       return {
+        "key": uri.scheme + ":",
         "workingDir": undefined,
         "workspaceFolder": undefined,
         "scheme": uri.scheme,
@@ -153,22 +177,24 @@ export function activateLsp(context: ExtensionContext, lspCommand: Array<string>
       const outerFolder = getOuterMostWorkspaceFolder(folder);
       const workingDir = outerFolder.uri.fsPath;
       return {
+        "key": workingDir + "/**/*",
         "workingDir": workingDir,
         "workspaceFolder": outerFolder,
         "scheme": "file",
-        "pattern": workingDir + "/**/*"
+        "pattern": new RelativePattern(workingDir, "**/*")
       };
     }
-    const path = uri.fsPath;
-    let workingDir = p.dirname(path);
+    const directory = p.dirname(uri.fsPath);
     // Clients outside the working-dir only go one level deep.
-    const pattern = workingDir + "/*";
+    const pattern = new RelativePattern(directory, "*");
+    let workingDir = directory;
     // Can't use a non-existing directory as working directory.
     while (!fs.existsSync(workingDir) ||
-        !fs.statSync(workingDir).isDirectory) {
+        !fs.statSync(workingDir).isDirectory()) {
       workingDir = p.dirname(workingDir);
     }
     return {
+      "key": directory + "/*",
       "workingDir": workingDir,
       "workspaceFolder": undefined,
       "scheme": "file",
@@ -176,99 +202,94 @@ export function activateLsp(context: ExtensionContext, lspCommand: Array<string>
     };
   }
 
-  async function didOpenTextDocumentThrow(document: TextDocument): Promise<void> {
-    if (document.languageId !== "toit") {
-      return;
+  function addDocument(uri: Uri): void {
+    const config = computeClientConfiguration(uri);
+    let entry = clients.get(config.key);
+    if (!entry) {
+      entry = { "documents": new Set() };
+      clients.set(config.key, entry);
     }
+    entry.documents.add(uri.toString());
+    if (!entry.client) startClient(entry, config);
+  }
 
-    const config = computeClientConfiguration(document);
+  function startClient(entry: ClientEntry, config: ClientConfiguration): void {
+    const client = startToitLsp(lspCommand, outputChannel, config);
+    entry.client = client;
+    const timer = setTimeout(() => {
+      Window.showWarningMessage("The Toit language server is not responding yet. Consult the documentation.");
+    }, SLOW_START_MS);
+    // Whether the user knows about the state of the server.
+    let isReported = false;
+    const onReady = () => {
+      clearTimeout(timer);
+      isReported = true;
+    };
+    // The language client reports a rejection to the user.
+    client.languageClient.onReady().then(onReady, onReady);
+    client.stopped.then(() => {
+      clearTimeout(timer);
+      // Without a client, the next document that is opened tries again.
+      if (entry.client === client) entry.client = undefined;
+      if (!isReported) {
+        Window.showErrorMessage("The Toit language server ended unexpectedly. Consult the documentation.");
+      }
+    });
+  }
 
-    if (config.scheme !== "file") {
-      if (!nonFileClient) {
-        nonFileClient = await startToitLsp(context, lspCommand, outputChannel, config);
+  function removeDocument(uri: Uri): void {
+    const uriString = uri.toString();
+    for (const [ key, entry ] of clients) {
+      if (!entry.documents.delete(uriString)) continue;
+      if (entry.documents.size === 0) {
+        clients.delete(key);
+        if (entry.client) {
+          stopToitLsp(entry.client).catch(e => outputChannel.appendLine(`Failed to stop the language server: ${e}`));
+        }
       }
       return;
-    }
-    const workingDir = config.workingDir!;
-    if (!clients.has(workingDir)) {
-      const clientPromise = startToitLsp(context, lspCommand, outputChannel, config);
-      clients.set(workingDir, clientPromise);
-      clientCounts.set(workingDir, 1);
-    } else {
-      const oldCount = clientCounts.get(workingDir)!;
-      clientCounts.set(workingDir, oldCount + 1);
-    }
-    const clientPromise = clients.get(workingDir);
-    try {
-      await clientPromise;
-    } catch (e) {
-      // Delete the current client promise from the map.
-      // It's not completely clear if the check for the clientPromise is necessary, but
-      // it can't hurt.
-      if (clients.has(workingDir) && clientCounts.get(workingDir) === clientPromise) {
-        clients.delete(workingDir);
-        clientCounts.delete(workingDir);
-      }
-      throw e;
     }
   }
 
-  async function didOpenTextDocument(document: TextDocument): Promise<void> {
-    try {
-      await didOpenTextDocumentThrow(document);
-    } catch(e) {
-      Window.showErrorMessage("" + e);
-    }
+  function isHandled(document: TextDocument): boolean {
+    // Other schemes are read-only views, like the old version of a file in a diff ("git").
+    // The server can't resolve their imports, and would report errors for them.
+    return document.languageId === "toit" &&
+        (document.uri.scheme === "file" || document.uri.scheme === "untitled");
+  }
+
+  function didOpenTextDocument(document: TextDocument): void {
+    if (isHandled(document)) addDocument(document.uri);
   }
 
   function didCloseTextDocument(document: TextDocument): void {
-    if (document.languageId !== "toit") {
-      return;
-    }
+    if (isHandled(document)) removeDocument(document.uri);
+  }
 
-    const config = computeClientConfiguration(document);
-
-    // We keep the non-file client until deactivation.
-    if (config.scheme !== "file") {
-      return;
-    }
-
-    const workingDir = config.workingDir!;
-    if (clients.has(workingDir)) {
-      const oldCount = clientCounts.get(workingDir)!;
-      if (oldCount === 1) {
-        const clientPromise = clients.get(workingDir)!;
-        clients.delete(workingDir);
-        clientCounts.delete(workingDir);
-        clientPromise.then((client) => client.stop());
-      } else {
-        clientCounts.set(workingDir, oldCount - 1);
-      }
+  function didChangeWorkspaceFolders(): void {
+    _workspaceFolders = undefined;
+    // The folder decides which client is responsible for a document.
+    for (const document of Workspace.textDocuments) {
+      if (!isHandled(document)) continue;
+      const newKey = computeClientConfiguration(document.uri).key;
+      if (clients.get(newKey)?.documents.has(document.uri.toString())) continue;
+      removeDocument(document.uri);
+      addDocument(document.uri);
     }
   }
 
-  Workspace.onDidOpenTextDocument(didOpenTextDocument);
+  context.subscriptions.push(
+    outputChannel,
+    Workspace.onDidOpenTextDocument(didOpenTextDocument),
+    Workspace.onDidCloseTextDocument(didCloseTextDocument),
+    Workspace.onDidChangeWorkspaceFolders(didChangeWorkspaceFolders));
   Workspace.textDocuments.forEach(didOpenTextDocument);
-  Workspace.onDidChangeWorkspaceFolders(event => {
-    for (const folder of event.removed) {
-      const uriString = folder.uri.toString();
-      const clientPromise = clients.get(uriString);
-      if (clientPromise) {
-        clients.delete(uriString);
-        clientPromise.then((client) => client.stop());
-      }
-    }
-  });
-  Workspace.onDidCloseTextDocument(didCloseTextDocument);
 }
 
-export function deactivateLsp(): Thenable<void> {
-  const promises: Thenable<void>[] = [];
-  if (nonFileClient) {
-    promises.push(nonFileClient.stop());
-  }
-  for (const clientPromise of clients.values()) {
-    promises.push(clientPromise.then((client) => client.stop()));
-  }
-  return Promise.all(promises).then(() => undefined);
+export async function deactivateLsp(): Promise<void> {
+  const entries = Array.from(clients.values());
+  clients.clear();
+  await Promise.allSettled(entries.map(async(entry) => {
+    if (entry.client) await stopToitLsp(entry.client);
+  }));
 }
