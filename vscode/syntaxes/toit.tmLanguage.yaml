@@ -18,7 +18,8 @@ comment: >
 # allow multiple dashes in a row (or the dash to be the last character), but we don't
 # enforce that here. The syntax highlighter only needs to render valid code correctly.
 # For most `\b` (word-boundary) we use a negative-look-ahead or negative-look-behind
-# to ensure that the boundary is not a dash: `(?!-)\b` or `(?<!-)\b`.
+# to ensure that the boundary is not a dash: `(?!-)\b` or `(?<!\w-)\b`. The latter
+# has the `\w`, so that identifiers after a minus are still recognized: `-MAX`.
 
 name: Toit
 
@@ -42,9 +43,9 @@ repository:
     patterns:
     - include: "#comment"
     - name: constant.language.import-export-all.show.toit
-      match: \b(?<!-)show(?!-)\b
+      match: \b(?<!\w-)show(?!-)\b
     - name: constant.language.import-export-all.as.toit
-      match: \b(?<!-)as(?!-)\b
+      match: \b(?<!\w-)as(?!-)\b
     - name: constant.language.import-export-all.import_all.toit
       match: \*
 
@@ -77,12 +78,19 @@ repository:
       patterns:
       - include: "#comment"
       - include: "#member-section"
+    # Some programs indent by 4 spaces.
+    - name: meta.class.members
+      begin: ^(?=\s{4}[^\s])
+      end: ^(?=[^\s/]|/[^/*])
+      patterns:
+      - include: "#comment"
+      - include: "#member-section-4"
     # The signature contains the 'extends' and 'implements' clauses.
     # We try to detect the `extends Foo` clause, where we mark the `Foo` as
     # "inherited-class". Otherwise we just mark "extends" and "implements" as
     # keywords and the rest as types.
     - name: meta.class.signature
-      begin: (\b(?<!-)[\w-]+(?!-)\b)
+      begin: (\b(?<!\w-)[\w-]+(?!-)\b)
       end: ":"
       beginCaptures:
         1:
@@ -90,16 +98,16 @@ repository:
       patterns:
       - include: "#comment"
       - name: meta.extends.clause.toit
-        match: \b(?<!-)(extends)\s+([\p{L}_][\w-]*)(?!-)\b
+        match: \b(?<!\w-)(extends)\s+([\p{L}_][\w-]*)(?!-)\b
         captures:
           1:
             name: keyword.control.extends.toit
           2:
             name: entity.other.inherited-class
       - name: keyword.control.extends.toit
-        match: \b(?<!-)extends(?!-)\b
+        match: \b(?<!\w-)extends(?!-)\b
       - name: keyword.control.implements.toit
-        match: \b(?<!-)implements(?!-)\b
+        match: \b(?<!\w-)implements(?!-)\b
       - name: keyword.control.with.toit
         match: \bwith\b
       - include: "#type-name"
@@ -137,7 +145,7 @@ repository:
     patterns:
     - include: "#comment"
     - name: keyword.control.toit
-      match: \b(?<!-)(static|abstract|operator)(?!-)\b
+      match: \b(?<!\w-)(static|abstract|operator)(?!-)\b
     - name: meta.member.signature
       # A constructor (potentially named), or a function, setter, or operator.
       # We don't handle operators specially, and just require the symbols to be after some whitespace.
@@ -162,6 +170,43 @@ repository:
       begin: (:=|::=)|(:)|^\s{4}(?=[^\s/])
       # Ends if we reach something that is indented by two or less *unless* it's a comment.
       end: (?=^\s{0,2}([^\s/]|/[^/*]))
+      beginCaptures:
+        1:
+          name: keyword.control.toit
+      patterns:
+      - include: "#expressions"
+
+  # Same as 'member-section', but for programs that indent by 4 spaces.
+  member-section-4:
+    name: meta.member.toit
+    patterns:
+    - include: "#comment"
+    - name: keyword.control.toit
+      match: \b(?<!\w-)(static|abstract|operator)(?!-)\b
+    - name: meta.member.signature
+      # A constructor (potentially named), or a function, setter, or operator.
+      # We don't handle operators specially, and just require the symbols to be after some whitespace.
+      begin: (?<!-)\b(constructor)(?!-)\b(\.[\p{L}_][\w-]*)?|([\p{L}_][\w-]*[=]?|==|<<|>>>|>>|<=|>=|<|>|\+|-|\*|/|%|\^|&|\||\[\]\=|\[\]|\[\.\.\])
+      # Ends (and thus starts the body) with a ":" (unless that's for a block),
+      #   or something that isn't indented by 8.
+      end: (?=\:(?![\p{L}_])|^\s{0,8}(?:[^\s/]|/[^/*]))
+      beginCaptures:
+        1:
+          name: keyword.control.toit
+        2:
+          name: storage.type.function
+        3:
+          name: storage.type.function
+      patterns:
+      - include: "#signature-part2"
+    - include: "#type-annotation"
+    - name: meta.member.body
+      # Starts with
+      #  - a `:=` or `::=`  (a global), or
+      #  - code that is indented by 4 more.
+      begin: (:=|::=)|(:)|^\s{8}(?=[^\s/])
+      # Ends if we reach something that is indented by 4 or less *unless* it's a comment.
+      end: (?=^\s{0,4}([^\s/]|/[^/*]))
       beginCaptures:
         1:
           name: keyword.control.toit
@@ -198,7 +243,8 @@ repository:
           - include: "#invalid_non_expression"
     - name: meta.parameter.default_value.toit
       begin: (=)\s*
-      end: '^|\s|:'
+      # Don't consume the ':', since it ends the signature.
+      end: '^|\s|(?=:)'
       beginCaptures:
         1:
           name: keyword.control.toit
@@ -224,20 +270,20 @@ repository:
   keyword:
     patterns:
     - name: keyword.control.toit
-      match: &keywords \b(?<!-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\b
+      match: &keywords \b(?<!\w-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\b
     - name: keyword.control.pseudo.toit
-      match: \b(?<!-)unreachable(?!-)\b
+      match: \b(?<!\w-)unreachable(?!-)\b
     - name: keyword.control.type_check.toit
-      match: \b(?<!-)(is|as)(?!-)\b
+      match: \b(?<!\w-)(is|as)(?!-)\b
 
   invalid_non_expression: # Some expressions that are not valid in the signature. These will be highlighted as red.
     patterns:
     - name: invalid.illegal.non_expression.toit
       match: *keywords
     - name: invalid.illegal.non_expression.toit
-      match: \b(?<!-)(is|as)(?!-)\b
+      match: \b(?<!\w-)(is|as)(?!-)\b
     - name: invalid.illegal.non_expression.toit
-      match: \b(?<!-)(super|this)(?!-)\b
+      match: \b(?<!\w-)(super|this)(?!-)\b
 
   expressions:
     patterns:
@@ -337,9 +383,9 @@ repository:
   constant:
     patterns:
     - name: constant.language.toit
-      match: \b(?<!-)(null|true|false)(?!-)\b
+      match: \b(?<!\w-)(null|true|false)(?!-)\b
     - name: constant.numeric.capitalized_user_constants.toit
-      match: \b(?<!-)_*[A-Z](-?[A-Z0-9_])+(?!-)\b
+      match: \b(?<!\w-)_*[A-Z](-?[A-Z0-9_])+(?!-)\b
 
   number:
     name: constant.numeric.toit
@@ -374,7 +420,7 @@ repository:
   character:
     patterns:
     - name: constant.numeric.character.toit
-      match: \'[^'\\]'|'\\[0abfnrtv$\\\"'nr]'|'\\x[a-fA-F0-9]{2}'|'\\u[a-fA-F0-9]{4}'
+      match: \'[^'\\]'|'\\[0abfnrtv$\\\"'nr]'|'\\x[a-fA-F0-9]{2}'|'\\u[a-fA-F0-9]{4}'|'\\[xu]\{[a-fA-F0-9]+\}'
     - name: invalid.illegal.character.toit
       match: \'\\?..+\'
 
@@ -428,7 +474,8 @@ repository:
     - name: variable.other.interpolated.color_hack.toit
       # This match isn't completely correct. It doesn't handle nested ']' correctly.
       # For example `"$foo[bar[baz]]"` will be colored incorrectly.
-      match: (\$)([\p{L}_][\w-]*(?:\.[\p{L}_][\w-]*|\[([^]]*)\])*)
+      # A trailing '-' isn't part of the identifier: `"$from-$to"`.
+      match: (\$)([\p{L}_]\w*(?:-\w+)*(?:\.[\p{L}_]\w*(?:-\w+)*|\[([^]]*)\])*)
       captures:
         1:
           name: keyword.control.string_interpolation.toit
@@ -442,7 +489,7 @@ repository:
   special-variable:
     patterns:
     - name: variable.language.special.toit
-      match: \b(?<!-)(this|it|super)(?!-)\b
+      match: \b(?<!\w-)(this|it|super)(?!-)\b
 
   named-arg:
     patterns:
@@ -462,18 +509,18 @@ repository:
 
     # Match the longer type first, so that we match something like `X-Of`.
     - name: entity.name.type.toit
-      match: \b(?<!-)_?[A-Z][A-Z_-]*[a-z][\w-]*(?<!-)\b[?]?
+      match: \b(?<!\w-)_?[A-Z][A-Z_-]*[a-z][\w-]*(?<!-)\b[?]?
     - name: entity.name.type.toit
-      match: \b(?<!-)_?[A-Z][0-9]*_?(?<!-)\b[?]?
+      match: \b(?<!\w-)_?[A-Z][0-9]*_?(?!-)\b[?]?
     - name: entity.name.type.shorts.toit
-      match: \b(?<!-)(int|bool|float|string)(?<!-)\b[?]?
+      match: \b(?<!\w-)(int|bool|float|string)(?!-)\b[?]?
     - name: entity.name.type.any_none.toit
-      match: \b(?<!-)(any|none)(?<!-)\b
+      match: \b(?<!\w-)(any|none)(?!-)\b
 
   variable:
     patterns:
       - name: entity.name.function.call.toit
-        match: \b(?<!-)[\p{L}_][\w-]*(?<!-)\b
+        match: \b(?<!\w-)[\p{L}_][\w-]*(?<!-)\b
 
   primitive:
     patterns:

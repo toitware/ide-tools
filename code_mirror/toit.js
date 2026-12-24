@@ -78,6 +78,14 @@
       return null;
     }
 
+    function tryHashBang(stream) {
+      if (stream.sol() && stream.match("#!")) {
+        stream.skipToEnd();
+        return "comment";
+      }
+      return null;
+    }
+
     function tokenizeMultilineComment(stream, state) {
       state.context.push([tokenizeMultilineCommentEnd, -1]);
       state.subState.push(null);
@@ -237,6 +245,11 @@
           return identifier_result;
 
         case STRING_ESCAPE_AFTER_IDENTIFIER:
+          // The caller skipped spaces. A '.' or '[' after them is part of the string.
+          if (stream.sol() || /\s/.test(stream.string.charAt(stream.pos - 1))) {
+            setSubState(state, STRING_PART);
+            return null;
+          }
           if (stream.match(/\.[a-zA-Z_]/, false)) {
             stream.next();
             // We can use `STRING_ESCAPE_DOLLAR` as we know that we will
@@ -245,7 +258,6 @@
             return "dot";
           }
           if (stream.match('[')) {
-            stream.next();
             // Keeping the current substate, as we want to continue as if
             // we just finished parsing an identifier.
             state.context.push([tokenizeDelimited, -1]);
@@ -310,13 +322,17 @@
         stream.eatWhile(/[^"$\\]/);
         if (stream.eol()) return "multiline_string";
         // TODO: we could highlight escapes. (Especially \x and \u).
-        if (stream.match("\\")) stream.next();  // Consume the escaped character.
+        if (stream.match("\\")) {
+          stream.next();  // Consume the escaped character.
+          continue;
+        }
         if (stream.peek() == '$') {
           setSubState(state, STRING_ESCAPE_DOLLAR);
           return "multiline_string";
         }
         stream.next();
         if (stream.match('""')) {
+          stream.match(/"{1,2}/);  // The string itself may end with up to two quotes.
           state.context.pop();
           state.subState.pop();
           return "multiline_string";
@@ -582,7 +598,7 @@
     var CLASS_SIGNATURE_AFTER_FIRST_IMPLEMENTS_NAME = 7;
     var CLASS_BODY = 8;
     function tryClass(stream, state) {
-      if (stream.match(/(abstract[ ]+)?class(?!-\w)\b/) || stream.match(/interface(?!-\w)\b/) || stream.match(/mixin(?!-\w)\b/) || stream.match(/monitor(?!-\w)\b/)) {
+      if (stream.match(/(abstract[ ]+)?(class|interface|mixin|monitor)(?!-\w)\b/)) {
         state.context.push([tokenizeClass, 2]);
         state.subState.push(CLASS_SIGNATURE_AFTER_CLASS);
         return "keyword"
@@ -809,11 +825,13 @@
       var comment_result = tryComments(stream, state);
       if (comment_result) return comment_result;
 
-      function error(kind) {
-        if (!result) {
-          stream.eatWhile(/[^ ]/); // Skip to the next whitespace.
-          result = kind || "parameter_error";
-        }
+      function error() {
+        // Not a signature. Snippets often consist of statements that aren't inside
+        // a function. Continue with the context of the body.
+        state.context.pop();
+        state.subState.pop();
+        stream.backUp(stream.current().length);
+        return tokenizeFunctionBody(stream, state);
       }
 
       if (stream.match("::=") || stream.match(":=")) {
@@ -831,9 +849,7 @@
         case SIGNATURE_EXPECTING_DEFAULT_VALUE:
           setSubState(state, null);  // For when the sub-expression returns.
           // TODO: tokenize default values.
-          var result = tryDefaultValue(stream, state);
-          if (!result) return error("default_value_error");
-          return result;
+          return tryDefaultValue(stream, state) || error();
         case SIGNATURE_EXPECTING_TYPE:
           setSubState(state, null);
           if (!stream.match(TYPE, false)) return error();
@@ -892,15 +908,25 @@
       }
     }
 
+    // Snippets often consist of statements that aren't inside a function.
+    // Recognizes the ones that can't be the start of a declaration.
+    function tryToplevelStatement(stream, state) {
+      if (stream.match(IDENTIFIER, false)) {
+        if (!isReserved(stream.match(IDENTIFIER, false)[0])) return null;
+      } else if (!stream.match(/[-~'"#(\[{\d]/, false)) {
+        return null;
+      }
+      state.context.push([tokenizeFunctionBody, 1]);
+      state.subState.push(null);
+      return tokenizeFunctionBody(stream, state);
+    }
+
     function tryToplevelDeclaration(stream, state) {
       if (stream.match(IDENTIFIER)) {
         state.context.push([tokenizeFunctionBody, 2]);
         state.subState.push(null);
         state.context.push([tokenizeFunctionSignature, 4]);
         state.subState.push(null);
-        if (isReserved(stream.current())) {
-          return "toplevel_name_error";
-        }
         if (stream.match("=")) {
           return "toplevel_name_setter";
         }
@@ -951,11 +977,13 @@
     }
 
     function tokenizeTopLevel(stream, state) {
-      return tryComments(stream, state) ||
+      return tryHashBang(stream) ||
+        tryComments(stream, state) ||
         tryImport(stream, state) ||
         tryExport(stream, state) ||
         tryClass(stream, state) ||
         tryImpliedTopLevelFunction(stream, state) ||
+        tryToplevelStatement(stream, state) ||
         tryToplevelDeclaration(stream, state) ||
         tokenizeError(stream, state);
     }
@@ -1139,9 +1167,6 @@
           case "export_error":
           case "class_error":
           case "member_name_error":
-          case "parameter_error":
-          case "default_value_error":
-          case "toplevel_name_error":
           case "default_value_dot_error":
           case "is_as_error":
             result = "error"; // Might want to just not color.
