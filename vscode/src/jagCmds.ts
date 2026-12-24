@@ -2,10 +2,19 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+import * as p from "path";
 import { InputBoxOptions, window as Window } from "vscode";
 import { JagContext, selectDevice, selectPort } from "./jagCtx";
 import { getExecuteFilePath, promptForWiFiInfo } from "./utils";
 
+
+function flashId(port: string): string {
+  return `flash ${port}`;
+}
+
+function monitorId(port: string): string {
+  return `monitor ${port}`;
+}
 
 async function executeJagWatch(ctx: JagContext) {
   try {
@@ -21,10 +30,8 @@ async function executeJagWatch(ctx: JagContext) {
     const device = await selectDevice(ctx);
     if (!device) return;
 
-    const prefix = ctx.watchNumber === 0 ? "" : ` (${ctx.watchNumber++})`;
-    const terminal = Window.createTerminal(`jag watch${prefix}`);
-    terminal.show(false);
-    terminal.sendText(`${ctx.jagExec} watch ${filePath} --device ${device.id}`);
+    await ctx.run(`watch ${device.id} ${filePath}`, `watch ${p.basename(filePath)}`,
+      [ "watch", filePath, "--device", device.id ]);
   } catch (e: unknown) {
     const errorMessage = (e instanceof Error) ? e.message : String(e);
     return Window.showErrorMessage(`Unable to watch: ${errorMessage}`);
@@ -45,9 +52,7 @@ async function executeJagRun(ctx: JagContext) {
     const device = await selectDevice(ctx);
     if (!device) return;
 
-    const terminal = ctx.ensureSharedTerminal();
-    terminal.show(false);
-    terminal.sendText(`${ctx.jagExec} run ${filePath} --device ${device.id}`);
+    await ctx.run("run", "run", [ "run", filePath, "--device", device.id ]);
   } catch (e: unknown) {
     const errorMessage = (e instanceof Error) ? e.message : String(e);
     return Window.showErrorMessage(`Unable to run: ${errorMessage}`);
@@ -59,21 +64,20 @@ async function executeJagMonitor(ctx: JagContext) {
     const port = await selectPort(ctx);
     if (!port) return;
 
-    const terminal = ctx.portTerminal(port);
-    terminal.show(false);
-    terminal.sendText(`${ctx.jagExec} monitor --port '${port}'`);
+    if (ctx.isRunning(flashId(port))) {
+      Window.showErrorMessage(`Unable to monitor: Jaguar is still flashing ${port}.`);
+      return;
+    }
+    await ctx.run(monitorId(port), `monitor ${port}`, [ "monitor", "--port", port ]);
   } catch (e: unknown) {
     const errorMessage = (e instanceof Error) ? e.message : String(e);
     return Window.showErrorMessage(`Unable to monitor: ${errorMessage}`);
   }
 }
 
-function executeJagScan(ctx: JagContext) {
+async function executeJagScan(ctx: JagContext) {
   try {
-    const terminal = ctx.ensureSharedTerminal();
-
-    terminal.show(false);
-    terminal.sendText(`${ctx.jagExec} scan`);
+    await ctx.run("scan", "scan", ["scan"]);
   } catch (e: unknown) {
     const errorMessage = (e instanceof Error) ? e.message : String(e);
     return Window.showErrorMessage(`Unable to scan: ${errorMessage}`);
@@ -90,14 +94,27 @@ async function executeJagFlash(ctx: JagContext) {
       "prompt": "Enter device name (optional)"
     };
     const name = await Window.showInputBox(namePromptOptions);
-    const nameFlag = name ? `--name '${name}'`: "";
 
     const port = await selectPort(ctx);
     if (!port) return;
 
-    const terminal = ctx.portTerminal(port);
-    terminal.show(false);
-    terminal.sendText(`${ctx.jagExec} flash --port '${port}' ${nameFlag} --wifi-ssid '${wifiInfo.ssid}' --wifi-password '${wifiInfo.password}'`);
+    if (ctx.isRunning(flashId(port))) {
+      Window.showErrorMessage(`Unable to flash: Jaguar is still flashing ${port}.`);
+      return;
+    }
+    // Only one program can use the port.
+    await ctx.terminate(monitorId(port));
+
+    const args = [ "flash", "--port", port ];
+    if (name) args.push("--name", name);
+    // Not as arguments: VS Code shows them in the terminal if the command fails.
+    /* eslint-disable @typescript-eslint/naming-convention */
+    const env = {
+      "JAG_WIFI_SSID": wifiInfo.ssid,
+      "JAG_WIFI_PASSWORD": wifiInfo.password
+    };
+    /* eslint-enable @typescript-eslint/naming-convention */
+    await ctx.run(flashId(port), `flash ${port}`, args, env);
   } catch (e: unknown) {
     const errorMessage = (e instanceof Error) ? e.message : String(e);
     return Window.showErrorMessage(`Unable to flash: ${errorMessage}`);

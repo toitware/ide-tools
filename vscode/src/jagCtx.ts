@@ -3,39 +3,68 @@
 // found in the LICENSE file.
 
 import * as cp from "child_process";
+import { homedir } from "os";
 import { promisify } from "util";
-import { QuickPickItem, Terminal, window as Window } from "vscode";
+import { ProcessExecution, ProcessExecutionOptions, QuickPickItem, Task, TaskExecution, TaskPanelKind, TaskRevealKind, tasks as Tasks, TaskScope, window as Window, workspace as Workspace } from "vscode";
 import { preferElement } from "./utils";
 const execFile = promisify(cp.execFile);
 
+const TASK_TYPE = "jag";
+
 export class JagContext {
-  watchNumber = 0;
-  monitorNumber = 0;
-  sharedTerminal: Terminal|null = null;
   jagExec: string;
   lastDevice: Device | null = null;
   lastPort: string | null = null;
-  portTerminals: Map<string, Terminal> = new Map();
 
   constructor(jagExec: string) {
     this.jagExec = jagExec;
   }
 
-  ensureSharedTerminal() : Terminal {
-    if (!this.sharedTerminal || this.sharedTerminal.exitStatus) {
-      this.sharedTerminal = Window.createTerminal(`jag`);
-    }
-    return this.sharedTerminal;
+  /**
+   * Runs Jaguar with the given arguments in a terminal.
+   *
+   * Jaguar is started without a shell. File names, Wi-Fi names, and so on may thus
+   *   contain spaces, quotes and other special characters, on all platforms.
+   *
+   * If a command with the same id is still running, terminates it first.
+   */
+  async run(id: string, name: string, args: string[], env: {[key: string]: string} = {}): Promise<void> {
+    await this.terminate(id);
+    const options: ProcessExecutionOptions = { "env": env };
+    // The default is the folder of the workspace. Without one, the task isn't started.
+    if (!Workspace.workspaceFolders) options.cwd = homedir();
+    const execution = new ProcessExecution(this.jagExec, args, options);
+    const scope = Workspace.workspaceFolders ? TaskScope.Workspace : TaskScope.Global;
+    const task = new Task({ "type": TASK_TYPE, "id": id }, scope, name, "jag", execution, []);
+    task.presentationOptions = {
+      "reveal": TaskRevealKind.Always,
+      "panel": TaskPanelKind.Dedicated,
+      "focus": false,
+      "echo": false
+    };
+    await Tasks.executeTask(task);
   }
 
-  portTerminal(port: string) : Terminal {
-    let serial = this.portTerminals.get(port);
-    if (serial && !serial.exitStatus) return serial;
+  isRunning(id: string): boolean {
+    return this.findExecution(id) !== undefined;
+  }
 
-    serial = Window.createTerminal(`jag (${port})`);
-    this.portTerminals.set(port, serial);
+  /** Terminates the command with the given id, and waits until it is gone. */
+  async terminate(id: string): Promise<void> {
+    const execution = this.findExecution(id);
+    if (!execution) return;
+    await new Promise<void>(resolve => {
+      const listener = Tasks.onDidEndTask(event => {
+        if (event.execution !== execution) return;
+        listener.dispose();
+        resolve();
+      });
+      execution.terminate();
+    });
+  }
 
-    return serial;
+  private findExecution(id: string): TaskExecution | undefined {
+    return Tasks.taskExecutions.find(({ task }) => task.definition.type === TASK_TYPE && task.definition.id === id);
   }
 }
 
