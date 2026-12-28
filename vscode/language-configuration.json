@@ -30,7 +30,9 @@
     ],
     "wordPattern": "(-?\\d*\\.\\d\\w*)|(\\w(-?\\w)*)",
     "indentationRules": {
-        "increaseIndentPattern": "[\\:]([\\s]*\\|(\\s*[\\w-]+)+\\s*\\|)?$",
+        // A ':' at the end of the line, potentially followed by block parameters: `list.do: | x/int |`.
+        // VS Code runs this for every new line, so it must not backtrack.
+        "increaseIndentPattern": ":\\s*(\\|[^|]*\\|\\s*)?$",
         "decreaseIndentPattern": "^[\\s]*else[\\:]$"
     },
     "onEnterRules": [
