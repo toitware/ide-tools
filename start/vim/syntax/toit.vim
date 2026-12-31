@@ -44,7 +44,7 @@ highlight link toitRepeat Repeat
 syntax keyword toitConditional if else
 highlight link toitConditional Conditional
 
-syntax keyword toitExceptional throw
+syntax keyword toitExceptional throw try finally
 highlight link toitExceptional Exception
 
 syntax keyword toitBool true false
@@ -118,6 +118,7 @@ syntax match toitOperator "\v>>>\="
 syntax keyword toitOperator not
 syntax keyword toitOperator and
 syntax keyword toitOperator or
+syntax keyword toitOperator is
 
 highlight link toitOperator Operator
 highlight link toitError Error
@@ -145,6 +146,7 @@ syntax match toitNumber "\v-?0[bB]([0-1](_[0-1]@=)?)+"
 highlight link toitNumber Number
 
 syntax match toitComment "\v//.*$"
+syntax match toitComment "\%^#!.*$"
 highlight link toitComment Comment
 
 syntax region toitMultiComment start=/\/\*/ end=/\*\// contains=toitMultiComment
@@ -160,11 +162,14 @@ syntax match toitString /"""\@!/
 syntax region toitString start=/""\@!/ skip=/\\./ end=/"\|\n/
 " Now match multi-line strings.
 syntax region toitString start=/"""/ skip=/\\./ end=/"""/
-syntax match toitInterpolatedIdentifier "\v\$[a-zA-Z_][a-zA-Z0-9_-]*" contained containedin=toitString nextgroup=toitInterpolatedDot,toitInterpolatedIndex
-syntax match toitInterpolatedDot "\.[a-zA-Z_][a-zA-Z0-9_-]*" contained nextgroup=toitInterpolatedDot,toitInterpolatedIndex
+" Escaped characters. Without a color of their own, but '\$' doesn't start an interpolation.
+syntax match toitEscape "\\." contained containedin=toitString
+syntax match toitInterpolatedIdentifier "\v\$[a-zA-Z_][a-zA-Z0-9_]*(-[a-zA-Z0-9_]+)*" contained containedin=toitString nextgroup=toitInterpolatedDot,toitInterpolatedIndex
+syntax match toitInterpolatedDot "\v\.[a-zA-Z_][a-zA-Z0-9_]*(-[a-zA-Z0-9_]+)*" contained nextgroup=toitInterpolatedDot,toitInterpolatedIndex
 syntax region toitInterpolatedIndex matchgroup=toitInterpolatedWrapperDelimiters start="\[" end="\]" contained contains=TOP nextgroup=toitInterpolatedDot,toitInterpolatedIndex
 syntax region toitInterpolatedWrapper matchgroup=toitInterpolatedWrapperDelimiters start=/\v\$\((\%[-^]?[0-9.]*[a-zA-Z] )?/ end=")" contained containedin=toitString contains=TOP
 highlight link toitString String
+highlight link toitEscape String
 highlight link toitInterpolatedIdentifier Identifier
 highlight link toitInterpolatedDot Identifier
 highlight link toitInterpolatedWrapperDelimiters Operator
