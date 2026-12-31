@@ -36,11 +36,11 @@
         },
         {
           "name": "constant.language.import-export-all.show.toit",
-          "match": "\\b(?<!-)show(?!-)\\b"
+          "match": "\\b(?<!\\w-)show(?!-)\\b"
         },
         {
           "name": "constant.language.import-export-all.as.toit",
-          "match": "\\b(?<!-)as(?!-)\\b"
+          "match": "\\b(?<!\\w-)as(?!-)\\b"
         },
         {
           "name": "constant.language.import-export-all.import_all.toit",
@@ -97,8 +97,21 @@
           ]
         },
         {
+          "name": "meta.class.members",
+          "begin": "^(?=\\s{4}[^\\s])",
+          "end": "^(?=[^\\s/]|/[^/*])",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "include": "#member-section-4"
+            }
+          ]
+        },
+        {
           "name": "meta.class.signature",
-          "begin": "(\\b(?<!-)[\\w-]+(?!-)\\b)",
+          "begin": "(\\b(?<!\\w-)[\\w-]+(?!-)\\b)",
           "end": ":",
           "beginCaptures": {
             "1": {
@@ -111,7 +124,7 @@
             },
             {
               "name": "meta.extends.clause.toit",
-              "match": "\\b(?<!-)(extends)\\s+([\\p{L}_][\\w-]*)(?!-)\\b",
+              "match": "\\b(?<!\\w-)(extends)\\s+([\\p{L}_][\\w-]*)(?!-)\\b",
               "captures": {
                 "1": {
                   "name": "keyword.control.extends.toit"
@@ -123,11 +136,11 @@
             },
             {
               "name": "keyword.control.extends.toit",
-              "match": "\\b(?<!-)extends(?!-)\\b"
+              "match": "\\b(?<!\\w-)extends(?!-)\\b"
             },
             {
               "name": "keyword.control.implements.toit",
-              "match": "\\b(?<!-)implements(?!-)\\b"
+              "match": "\\b(?<!\\w-)implements(?!-)\\b"
             },
             {
               "name": "keyword.control.with.toit",
@@ -189,7 +202,7 @@
         },
         {
           "name": "keyword.control.toit",
-          "match": "\\b(?<!-)(static|abstract|operator)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(static|abstract|operator)(?!-)\\b"
         },
         {
           "name": "meta.member.signature",
@@ -219,6 +232,57 @@
           "name": "meta.member.body",
           "begin": "(:=|::=)|(:)|^\\s{4}(?=[^\\s/])",
           "end": "(?=^\\s{0,2}([^\\s/]|/[^/*]))",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.toit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#expressions"
+            }
+          ]
+        }
+      ]
+    },
+    "member-section-4": {
+      "name": "meta.member.toit",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "name": "keyword.control.toit",
+          "match": "\\b(?<!\\w-)(static|abstract|operator)(?!-)\\b"
+        },
+        {
+          "name": "meta.member.signature",
+          "begin": "(?<!-)\\b(constructor)(?!-)\\b(\\.[\\p{L}_][\\w-]*)?|([\\p{L}_][\\w-]*[=]?|==|<<|>>>|>>|<=|>=|<|>|\\+|-|\\*|/|%|\\^|&|\\||\\[\\]\\=|\\[\\]|\\[\\.\\.\\])",
+          "end": "(?=\\:(?![\\p{L}_])|^\\s{0,8}(?:[^\\s/]|/[^/*]))",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.toit"
+            },
+            "2": {
+              "name": "storage.type.function"
+            },
+            "3": {
+              "name": "storage.type.function"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#signature-part2"
+            }
+          ]
+        },
+        {
+          "include": "#type-annotation"
+        },
+        {
+          "name": "meta.member.body",
+          "begin": "(:=|::=)|(:)|^\\s{8}(?=[^\\s/])",
+          "end": "(?=^\\s{0,4}([^\\s/]|/[^/*]))",
           "beginCaptures": {
             "1": {
               "name": "keyword.control.toit"
@@ -284,7 +348,7 @@
         {
           "name": "meta.parameter.default_value.toit",
           "begin": "(=)\\s*",
-          "end": "^|\\s|:",
+          "end": "^|\\s|(?=:)",
           "beginCaptures": {
             "1": {
               "name": "keyword.control.toit"
@@ -337,15 +401,15 @@
       "patterns": [
         {
           "name": "keyword.control.toit",
-          "match": "\\b(?<!-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\\b"
         },
         {
           "name": "keyword.control.pseudo.toit",
-          "match": "\\b(?<!-)unreachable(?!-)\\b"
+          "match": "\\b(?<!\\w-)unreachable(?!-)\\b"
         },
         {
           "name": "keyword.control.type_check.toit",
-          "match": "\\b(?<!-)(is|as)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(is|as)(?!-)\\b"
         }
       ]
     },
@@ -353,15 +417,15 @@
       "patterns": [
         {
           "name": "invalid.illegal.non_expression.toit",
-          "match": "\\b(?<!-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(assert|and|or|not|if|for|else|try|finally|call|while|break|continue|throw|static|abstract|return)(?!-)\\b"
         },
         {
           "name": "invalid.illegal.non_expression.toit",
-          "match": "\\b(?<!-)(is|as)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(is|as)(?!-)\\b"
         },
         {
           "name": "invalid.illegal.non_expression.toit",
-          "match": "\\b(?<!-)(super|this)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(super|this)(?!-)\\b"
         }
       ]
     },
@@ -548,11 +612,11 @@
       "patterns": [
         {
           "name": "constant.language.toit",
-          "match": "\\b(?<!-)(null|true|false)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(null|true|false)(?!-)\\b"
         },
         {
           "name": "constant.numeric.capitalized_user_constants.toit",
-          "match": "\\b(?<!-)_*[A-Z](-?[A-Z0-9_])+(?!-)\\b"
+          "match": "\\b(?<!\\w-)_*[A-Z](-?[A-Z0-9_])+(?!-)\\b"
         }
       ]
     },
@@ -615,7 +679,7 @@
       "patterns": [
         {
           "name": "constant.numeric.character.toit",
-          "match": "\\'[^'\\\\]'|'\\\\[0abfnrtv$\\\\\\\"'nr]'|'\\\\x[a-fA-F0-9]{2}'|'\\\\u[a-fA-F0-9]{4}'"
+          "match": "\\'[^'\\\\]'|'\\\\[0abfnrtv$\\\\\\\"'nr]'|'\\\\x[a-fA-F0-9]{2}'|'\\\\u[a-fA-F0-9]{4}'|'\\\\[xu]\\{[a-fA-F0-9]+\\}'"
         },
         {
           "name": "invalid.illegal.character.toit",
@@ -697,7 +761,7 @@
         },
         {
           "name": "variable.other.interpolated.color_hack.toit",
-          "match": "(\\$)([\\p{L}_][\\w-]*(?:\\.[\\p{L}_][\\w-]*|\\[([^]]*)\\])*)",
+          "match": "(\\$)([\\p{L}_]\\w*(?:-\\w+)*(?:\\.[\\p{L}_]\\w*(?:-\\w+)*|\\[([^]]*)\\])*)",
           "captures": {
             "1": {
               "name": "keyword.control.string_interpolation.toit"
@@ -721,7 +785,7 @@
       "patterns": [
         {
           "name": "variable.language.special.toit",
-          "match": "\\b(?<!-)(this|it|super)(?!-)\\b"
+          "match": "\\b(?<!\\w-)(this|it|super)(?!-)\\b"
         }
       ]
     },
@@ -741,19 +805,19 @@
       "patterns": [
         {
           "name": "entity.name.type.toit",
-          "match": "\\b(?<!-)_?[A-Z][A-Z_-]*[a-z][\\w-]*(?<!-)\\b[?]?"
+          "match": "\\b(?<!\\w-)_?[A-Z][A-Z_-]*[a-z][\\w-]*(?<!-)\\b[?]?"
         },
         {
           "name": "entity.name.type.toit",
-          "match": "\\b(?<!-)_?[A-Z][0-9]*_?(?<!-)\\b[?]?"
+          "match": "\\b(?<!\\w-)_?[A-Z][0-9]*_?(?!-)\\b[?]?"
         },
         {
           "name": "entity.name.type.shorts.toit",
-          "match": "\\b(?<!-)(int|bool|float|string)(?<!-)\\b[?]?"
+          "match": "\\b(?<!\\w-)(int|bool|float|string)(?!-)\\b[?]?"
         },
         {
           "name": "entity.name.type.any_none.toit",
-          "match": "\\b(?<!-)(any|none)(?<!-)\\b"
+          "match": "\\b(?<!\\w-)(any|none)(?!-)\\b"
         }
       ]
     },
@@ -761,7 +825,7 @@
       "patterns": [
         {
           "name": "entity.name.function.call.toit",
-          "match": "\\b(?<!-)[\\p{L}_][\\w-]*(?<!-)\\b"
+          "match": "\\b(?<!\\w-)[\\p{L}_][\\w-]*(?<!-)\\b"
         }
       ]
     },
